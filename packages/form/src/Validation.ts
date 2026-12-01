@@ -18,6 +18,14 @@ interface IssueSourceEntry {
 
 const standardFormatter = SchemaIssue.makeFormatterStandardSchemaV1()
 
+// A failed transformation wraps every failure in its chain, including the source
+// schema's own decode failure. Only the transformation's own issue is a refinement:
+// field errors under a form-level async refinement keep their field source.
+const isSourceSchemaFailure = (issue: SchemaIssue.Encoding): boolean => {
+  const inner = issue.issue
+  return "ast" in inner && (issue.ast.encoding ?? []).some((link) => link.to === inner.ast)
+}
+
 const collectIssueSources = (error: Schema.SchemaError): ReadonlyArray<IssueSourceEntry> => {
   const entries: Array<IssueSourceEntry> = []
 
@@ -31,7 +39,7 @@ const collectIssueSources = (error: Schema.SchemaError): ReadonlyArray<IssueSour
         }
         break
       case "Encoding":
-        if (path.length === 0) {
+        if (path.length === 0 && !isSourceSchemaFailure(issue)) {
           walk(issue.issue, path, "refinement")
         } else {
           walk(issue.issue, path, source)
@@ -70,15 +78,6 @@ const getIssueMessage = (issue: SchemaIssue.Issue): string | undefined => {
   return formatted.issues[0]?.message
 }
 
-export const extractFirstError = (error: Schema.SchemaError): Option.Option<string> => {
-  const formatted = standardFormatter(error.issue)
-  if (formatted.issues.length === 0) {
-    return Option.none()
-  }
-  const issue = formatted.issues[0]
-  return issue === undefined ? Option.none() : Option.some(issue.message)
-}
-
 const normalizePath = (
   path: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }> | undefined
 ): ReadonlyArray<PropertyKey> => {
@@ -86,6 +85,14 @@ const normalizePath = (
   return path.map((segment) =>
     typeof segment === "object" && segment !== null && "key" in segment ? segment.key : segment as PropertyKey
   )
+}
+
+export const extractFirstError = (
+  error: Schema.SchemaError,
+  isIncluded: (path: ReadonlyArray<PropertyKey>) => boolean = () => true
+): Option.Option<string> => {
+  const issue = standardFormatter(error.issue).issues.find((issue) => isIncluded(normalizePath(issue.path)))
+  return issue === undefined ? Option.none() : Option.some(issue.message)
 }
 
 export const routeErrors = (error: Schema.SchemaError): Map<string, string> => {

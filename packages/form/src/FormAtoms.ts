@@ -55,6 +55,21 @@ export interface FormAtomsConfig<TFields extends Field.FieldsRecord, R, A, E, Su
   readonly submitErrors?: (error: E) => ReadonlyArray<SubmitError<TFields>>
 }
 
+/**
+ * Rejects submit arguments that a function can be passed as. `useAtomSet` and
+ * `useAtom` call a function argument as an updater instead of passing it to
+ * `submit`, so `onSubmit` would never receive it. Wrap it in an object, such as
+ * `{ handleSave }`, or `{ value: T }` for a generic argument.
+ */
+export type SubmitArgsGuard<SubmitArgs,> = 0 extends 1 & SubmitArgs ? unknown
+  : [(...args: Array<any>) => any] extends [SubmitArgs] ? {
+      readonly onSubmit: {
+        readonly "onSubmit's first parameter must not accept a function: useAtomSet and useAtom call a function argument as an updater instead of submitting it. Wrap it in an object such as { handleSave }.":
+          never
+      }
+    }
+  : unknown
+
 export interface SubmitError<TFields extends Field.FieldsRecord,> {
   readonly path: Field.FieldPath<TFields>
   readonly message: string
@@ -211,7 +226,7 @@ const getStateOrThrow = <TFields extends Field.FieldsRecord,>(
 }
 
 export const make = <TFields extends Field.FieldsRecord, R, A, E = never, SubmitArgs = void,>(
-  config: FormAtomsConfig<TFields, R, A, E, SubmitArgs>
+  config: FormAtomsConfig<TFields, R, A, E, SubmitArgs> & SubmitArgsGuard<SubmitArgs>
 ): FormAtoms<TFields, R, A, E, SubmitArgs> => {
   const { formBuilder, runtime } = config
   const { fields } = formBuilder
@@ -250,9 +265,53 @@ export const make = <TFields extends Field.FieldsRecord, R, A, E = never, Submit
 
   const submitErrorsAtom = Atom.make<ReadonlyMap<string, SubmitErrorEntry>>(new Map()).pipe(Atom.setIdleTTL(0))
 
+  const itemFieldDefsByArrayKey = new Map<string, ReadonlyArray<Field.FieldDef<string, Schema.Top>>>()
+  for (const [key, def] of Object.entries(fields)) {
+    if (!Field.isArrayFieldDef(def)) continue
+    const itemFieldDefs = Field.extractStructFieldDefs(def.itemSchema)
+    if (!itemFieldDefs) continue
+    itemFieldDefsByArrayKey.set(key, itemFieldDefs)
+  }
+
+  // Errors are stored under the full schema path, but only the root, field keys and
+  // struct properties of array items display one. Each error belongs to the
+  // closest of those above its path, e.g. "coordinates.lat" to "coordinates".
+  const FIELD_PATH_PREFIX = /^([^.[]*)(?:\[(0|[1-9]\d*)\](?:\.([^.[]*))?)?/
+  const ownerOf = (path: string): string => {
+    const [, key, index, itemKey] = FIELD_PATH_PREFIX.exec(path) as unknown as [string, string, string?, string?]
+    if (!Object.hasOwn(fields, key)) return ""
+    if (
+      index !== undefined && itemKey !== undefined &&
+      itemFieldDefsByArrayKey.get(key)?.some((itemDef) => itemDef.key === itemKey) === true
+    ) {
+      return `${key}[${index}].${itemKey}`
+    }
+    return key
+  }
+
+  const appendPath = (base: string, segments: ReadonlyArray<PropertyKey>): string =>
+    segments.reduce<string>(
+      (path, segment) =>
+        typeof segment === "number"
+          ? `${path}[${segment}]`
+          : path === ""
+          ? String(segment)
+          : `${path}.${String(segment)}`,
+      base
+    )
+
+  const ownedErrorsAtom = Atom.readable((get) => {
+    const owned = new Map<string, Validation.ErrorEntry>()
+    for (const [path, entry] of get(errorsAtom)) {
+      const owner = ownerOf(path)
+      if (!owned.has(owner)) owned.set(owner, entry)
+    }
+    return owned
+  }).pipe(Atom.setIdleTTL(0))
+
   const rootErrorAtom = Atom.readable((get) => {
     // Read both unconditionally, or an unread submit store gets swept.
-    const schemaEntry = get(errorsAtom).get("")
+    const schemaEntry = get(ownedErrorsAtom).get("")
     const submitEntry = get(submitErrorsAtom).get("")
     const entry = schemaEntry ?? submitEntry
     return entry ? Option.some(entry.message) : Option.none<string>()
@@ -343,12 +402,23 @@ export const make = <TFields extends Field.FieldsRecord, R, A, E = never, Submit
   const validationKeys = new Map<string, FieldFamilyKey>()
   const fieldAtomsKeys = new Map<string, FieldFamilyKey>()
 
+  const isArrayFieldKey = (path: string): boolean => Object.hasOwn(fields, path) && Field.isArrayFieldDef(fields[path])
+
+  // An array field's own errors can follow item errors that its item fields own,
+  // so its live check collects every issue. Other fields stop at the first one:
+  // with "all", a later property that dies drops the issues collected before it.
   const validationAtomFamily = Atom.family(
-    ({ schema }: FieldFamilyKey): Atom.AtomResultFn<unknown, void, Schema.SchemaError> =>
+    ({ path, schema }: FieldFamilyKey): Atom.AtomResultFn<unknown, void, Schema.SchemaError> =>
       runtime
         .fn<unknown>()((value: unknown) =>
           pipe(
-            Schema.decodeUnknownEffect(schema)(value) as Effect.Effect<unknown, Schema.SchemaError, R>,
+            Schema.decodeUnknownEffect(schema)(value, {
+              errors: isArrayFieldKey(path) ? "all" : "first"
+            }) as Effect.Effect<
+              unknown,
+              Schema.SchemaError,
+              R
+            >,
             Effect.asVoid
           )
         )
@@ -403,11 +473,9 @@ export const make = <TFields extends Field.FieldsRecord, R, A, E = never, Submit
       }
     ).pipe(Atom.setIdleTTL(0))
 
-    const errorAtom = Atom.readable((get) => {
-      const errors = get(errorsAtom)
-      const entry = errors.get(fieldPath)
-      return entry ? Option.some(entry) : Option.none<Validation.ErrorEntry>()
-    }).pipe(Atom.setIdleTTL(0))
+    const errorAtom = Atom.readable((get) => Option.fromUndefinedOr(get(ownedErrorsAtom).get(fieldPath))).pipe(
+      Atom.setIdleTTL(0)
+    )
 
     const isDirtyAtom = isDirtyAtomFamily(fieldPath)
 
@@ -422,18 +490,25 @@ export const make = <TFields extends Field.FieldsRecord, R, A, E = never, Submit
     }).pipe(Atom.setIdleTTL(0))
 
     const displayErrorAtom = Atom.readable((get) => {
+      // Field components mount their own trigger, but no component stands for an
+      // array field as a whole, so its displayed error drives its live check.
+      if (isArrayFieldKey(fieldPath)) get.mount(triggerValidationAtom)
       const validationResult = get(validationAtom)
       const storedError = get(errorAtom)
       const isDirty = get(isDirtyAtom)
       const isTouched = get(touchedAtom)
       const submitCount = get(submitCountAtom)
 
-      const livePerFieldError = Option.flatMap(AsyncResult.error(validationResult), Validation.extractFirstError)
+      const livePerFieldError = Option.flatMap(
+        AsyncResult.error(validationResult),
+        (error) => Validation.extractFirstError(error, (path) => ownerOf(appendPath(fieldPath, path)) === fieldPath)
+      )
+      const hasLiveCheckStarted = !AsyncResult.isInitial(validationResult) || validationResult.waiting
 
       // Read before branching, or an unread submit store gets swept.
       const submitError = get(submitErrorsAtom).get(fieldPath)
-      const isStoredErrorShown = Option.isSome(storedError) && !(storedError.value.source === "field" &&
-        (AsyncResult.isSuccess(validationResult) || AsyncResult.isWaiting(validationResult)))
+      const isStoredErrorShown = Option.isSome(storedError) &&
+        !(storedError.value.source === "field" && hasLiveCheckStarted)
 
       let validationError: Option.Option<string> = Option.none()
       if (Option.isSome(livePerFieldError)) {
@@ -523,14 +598,6 @@ export const make = <TFields extends Field.FieldsRecord, R, A, E = never, Submit
     for (const key of fieldAtomsKeys.values()) {
       ctx.set(fieldAtomsFamily(key).fieldValidationCountAtom, 0)
     }
-  }
-
-  const itemFieldDefsByArrayKey = new Map<string, ReadonlyArray<Field.FieldDef<string, Schema.Top>>>()
-  for (const [key, def] of Object.entries(fields)) {
-    if (!Field.isArrayFieldDef(def)) continue
-    const itemFieldDefs = Field.extractStructFieldDefs(def.itemSchema)
-    if (!itemFieldDefs) continue
-    itemFieldDefsByArrayKey.set(key, itemFieldDefs)
   }
 
   const ITEM_FIELD_PATH = /^(.*)\[(0|[1-9]\d*)\]\.([^.[\]]*)$/

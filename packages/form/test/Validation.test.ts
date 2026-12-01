@@ -316,6 +316,25 @@ describe("Validation", () => {
       expect(entry?.message).toBe("Username is reserved")
     })
 
+    it("keeps field errors under an effectful refinement tagged as 'field'", async () => {
+      const refineReserved = <S extends Schema.Top,>(schema: S) =>
+        schema.pipe(
+          Schema.decode({
+            decode: SchemaGetter.checkEffect(() => Effect.succeed(true)),
+            encode: SchemaGetter.passthrough()
+          })
+        )
+      const schema = refineReserved(refineReserved(Schema.Struct({
+        username: Schema.String.pipe(Schema.check(Schema.makeFilter((s) => s.length >= 3 || "Too short")))
+      })))
+
+      const result = await Effect.runPromise(
+        Schema.decodeUnknownEffect(schema)({ username: "ab" }).pipe(Effect.exit)
+      )
+
+      expect(routeErrorsWithSource(getSchemaError(result)).get("username")?.source).toBe("field")
+    })
+
     it("routes root-level refinement errors to empty string key", async () => {
       const schema = Schema.Struct({
         a: Schema.String,
