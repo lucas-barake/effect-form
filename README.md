@@ -533,6 +533,8 @@ function ErrorSummary() {
 
 It follows the same rules as the fields: submit errors appear only while their value is unchanged, and errors stay hidden until the validation mode shows them. The form-level error is in `rootError`.
 
+A schema error inside a field's value shows on the closest field that displays errors. An error at `coordinates.lat` in a struct-valued `coordinates` field shows on `coordinates`, an error inside an array item's property such as `items[0].address.city` shows on `items[0].address`, and an error on a primitive array item or an item-level refinement shows on the array field, in `fieldErrors` and `getFieldAtoms`. These errors follow edits like any other: a fixed value hides them and a still-invalid value shows the current error.
+
 ## 16. Custom Submit Arguments
 
 Pass custom arguments to `onSubmit` by annotating the first parameter:
@@ -559,6 +561,25 @@ The `onSubmit` callback receives:
 - `decoded` - Schema-decoded values
 - `encoded` - Raw encoded values
 - `get` - Atom context for reading/writing other atoms
+
+`args` cannot be a type a function can be passed as. `useAtomSet` and `useAtom` call a function argument as an updater with the atom's current value instead of submitting it, so `onSubmit` would never receive it. A function type, `unknown`, `object`, `{}` and a generic type parameter are rejected at compile time. Wrap the value in an object instead:
+
+```tsx
+const saveForm = FormReact.make(saveFormBuilder, {
+  fields: { name: TextInput },
+  onSubmit: ({ handleSave }: { readonly handleSave: (name: string) => void }, { decoded }) => handleSave(decoded.name)
+})
+
+const submit = useAtomSet(saveForm.submit)
+submit({ handleSave: (name) => mutation.mutate(name) })
+
+// A generic wrapper passes its value as { value: T }
+const makeSaveForm = <T,>(save: (value: T) => void) =>
+  FormReact.make(saveFormBuilder, {
+    fields: { name: TextInput },
+    onSubmit: ({ value }: { readonly value: T }) => save(value)
+  })
+```
 
 > **Note:** Auto-submit mode is only available when `args` is `void`. TypeScript will prevent using `autoSubmit: true` with custom arguments since there's no way to provide them automatically.
 
