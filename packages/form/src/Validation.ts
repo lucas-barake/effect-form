@@ -18,6 +18,14 @@ interface IssueSourceEntry {
 
 const standardFormatter = SchemaIssue.makeFormatterStandardSchemaV1()
 
+// A failed transformation wraps every failure in its chain, including the source
+// schema's own decode failure. Only the transformation's own issue is a refinement:
+// field errors under a form-level async refinement keep their field source.
+const isSourceSchemaFailure = (issue: SchemaIssue.Encoding): boolean => {
+  const inner = issue.issue
+  return "ast" in inner && (issue.ast.encoding ?? []).some((link) => link.to === inner.ast)
+}
+
 const collectIssueSources = (error: Schema.SchemaError): ReadonlyArray<IssueSourceEntry> => {
   const entries: Array<IssueSourceEntry> = []
 
@@ -31,7 +39,7 @@ const collectIssueSources = (error: Schema.SchemaError): ReadonlyArray<IssueSour
         }
         break
       case "Encoding":
-        if (path.length === 0) {
+        if (path.length === 0 && !isSourceSchemaFailure(issue)) {
           walk(issue.issue, path, "refinement")
         } else {
           walk(issue.issue, path, source)
