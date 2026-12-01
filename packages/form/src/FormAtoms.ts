@@ -402,12 +402,19 @@ export const make = <TFields extends Field.FieldsRecord, R, A, E = never, Submit
   const validationKeys = new Map<string, FieldFamilyKey>()
   const fieldAtomsKeys = new Map<string, FieldFamilyKey>()
 
+  const isArrayFieldKey = (path: string): boolean => Object.hasOwn(fields, path) && Field.isArrayFieldDef(fields[path])
+
+  // An array field's own errors can follow item errors that its item fields own,
+  // so its live check collects every issue. Other fields stop at the first one:
+  // with "all", a later property that dies drops the issues collected before it.
   const validationAtomFamily = Atom.family(
-    ({ schema }: FieldFamilyKey): Atom.AtomResultFn<unknown, void, Schema.SchemaError> =>
+    ({ path, schema }: FieldFamilyKey): Atom.AtomResultFn<unknown, void, Schema.SchemaError> =>
       runtime
         .fn<unknown>()((value: unknown) =>
           pipe(
-            Schema.decodeUnknownEffect(schema)(value, { errors: "all" }) as Effect.Effect<
+            Schema.decodeUnknownEffect(schema)(value, {
+              errors: isArrayFieldKey(path) ? "all" : "first"
+            }) as Effect.Effect<
               unknown,
               Schema.SchemaError,
               R
@@ -440,7 +447,6 @@ export const make = <TFields extends Field.FieldsRecord, R, A, E = never, Submit
   )
 
   const fieldAtomsFamily = Atom.family(({ path: fieldPath, schema }: FieldFamilyKey): FieldAtoms => {
-    const isArrayFieldKey = Object.hasOwn(fields, fieldPath) && Field.isArrayFieldDef(fields[fieldPath])
     const valueAtom = Atom.writable(
       (get) => getNestedValue(getStateOrThrow(get(stateAtom), fieldPath).values, fieldPath),
       (ctx, value) => {
@@ -486,7 +492,7 @@ export const make = <TFields extends Field.FieldsRecord, R, A, E = never, Submit
     const displayErrorAtom = Atom.readable((get) => {
       // Field components mount their own trigger, but no component stands for an
       // array field as a whole, so its displayed error drives its live check.
-      if (isArrayFieldKey) get.mount(triggerValidationAtom)
+      if (isArrayFieldKey(fieldPath)) get.mount(triggerValidationAtom)
       const validationResult = get(validationAtom)
       const storedError = get(errorAtom)
       const isDirty = get(isDirtyAtom)

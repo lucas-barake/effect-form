@@ -1,9 +1,11 @@
+import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as AsyncResult from "effect/reactivity/AsyncResult"
 import * as Atom from "effect/reactivity/Atom"
 import * as AtomRegistry from "effect/reactivity/AtomRegistry"
 import * as Schema from "effect/Schema"
+import * as SchemaGetter from "effect/SchemaGetter"
 import { describe, expect, it, vi } from "vitest"
 import * as Field from "../src/Field.js"
 import * as FormAtoms from "../src/FormAtoms.js"
@@ -229,6 +231,40 @@ describe("an error owned by an array field after its value changes", () => {
       await new Promise((resolve) => setTimeout(resolve, 20))
 
       expect(form.fieldErrors()).toEqual(expected)
+    }
+  )
+})
+
+describe("a struct field's live check", () => {
+  it.each(["onSubmit", "onBlur", "onChange"] as const)(
+    "shows its own error when a later property's async check dies (%s)",
+    async (validation) => {
+      const handle = Schema.String.pipe(Schema.decodeTo(Schema.String, {
+        decode: SchemaGetter.checkEffect((value: string) =>
+          value === "offline" ? Effect.die("network down") : Effect.succeed(undefined)
+        ),
+        encode: SchemaGetter.passthrough()
+      }))
+      const accountSchema = Schema.Struct({ name: nonEmpty("Name is required"), handle })
+      const atoms = FormAtoms.make({
+        runtime: Atom.runtime(Layer.empty),
+        formBuilder: FormBuilder.empty.addField("account", accountSchema),
+        mode: { validation },
+        onSubmit: () => {}
+      })
+      const registry = AtomRegistry.make()
+      registry.mount(atoms.mountAtom)
+      registry.mount(atoms.fieldErrorsAtom)
+      registry.set(atoms.initializeAtom, { account: { name: "x", handle: "ok" } })
+      registry.mount(atoms.getOrCreateFieldAtoms("account", accountSchema).triggerValidationAtom)
+      registry.set(atoms.submitAtom, undefined)
+      await settle(registry, atoms.submitAtom)
+
+      registry.set(atoms.getFieldAtoms(atoms.fieldRefs.account).setValue, { name: "", handle: "offline" })
+
+      await vi.waitFor(() =>
+        expect(Object.fromEntries(registry.get(atoms.fieldErrorsAtom))).toEqual({ account: "Name is required" })
+      )
     }
   )
 })
