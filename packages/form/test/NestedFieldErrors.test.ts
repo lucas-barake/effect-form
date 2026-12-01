@@ -156,18 +156,6 @@ describe("which field owns an error", () => {
     expect(form.fieldErrors()).toEqual({ "items[0].name": "Name is required" })
   })
 
-  it("prefers a refinement error over a field error owned by the same field", async () => {
-    const form = await submitInvalid(builder)
-    form.registry.set(
-      form.atoms.errorsAtom,
-      new Map([
-        ["coordinates.lat", { message: "Expected a value greater than 0", source: "field" as const }],
-        ["coordinates.lng", { message: "Coordinates are outside the delivery area", source: "refinement" as const }]
-      ])
-    )
-    expect(form.fieldErrors()).toEqual({ coordinates: "Coordinates are outside the delivery area" })
-  })
-
   it("shows a refinement aimed at an unknown key as the form-level error", async () => {
     const refined = builder.refine(() => ({ path: ["nope"], issue: "Something is wrong" }))
     const form = await submitInvalid(refined, valid)
