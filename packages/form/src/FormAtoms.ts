@@ -421,6 +421,7 @@ export const make = <TFields extends Field.FieldsRecord, R, A, E = never, Submit
   )
 
   const fieldAtomsFamily = Atom.family(({ path: fieldPath, schema }: FieldFamilyKey): FieldAtoms => {
+    const isArrayFieldKey = Object.hasOwn(fields, fieldPath) && Field.isArrayFieldDef(fields[fieldPath])
     const valueAtom = Atom.writable(
       (get) => getNestedValue(getStateOrThrow(get(stateAtom), fieldPath).values, fieldPath),
       (ctx, value) => {
@@ -464,6 +465,9 @@ export const make = <TFields extends Field.FieldsRecord, R, A, E = never, Submit
     }).pipe(Atom.setIdleTTL(0))
 
     const displayErrorAtom = Atom.readable((get) => {
+      // Field components mount their own trigger, but no component stands for an
+      // array field as a whole, so its displayed error drives its live check.
+      if (isArrayFieldKey) get.mount(triggerValidationAtom)
       const validationResult = get(validationAtom)
       const storedError = get(errorAtom)
       const isDirty = get(isDirtyAtom)

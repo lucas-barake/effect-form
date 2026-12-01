@@ -163,3 +163,62 @@ describe("which field owns an error", () => {
     expect(form.fieldErrors()).toEqual({})
   })
 })
+
+describe("an error owned by an array field after its value changes", () => {
+  const tagsBuilder = FormBuilder.empty.addField(Field.makeArrayField("tags", nonEmpty("Tag is required")))
+  const pairsBuilder = FormBuilder.empty.addField(
+    Field.makeArrayField(
+      "pairs",
+      Schema.Struct({ a: Schema.Number, b: Schema.Number }).check(
+        Schema.makeFilter((pair) => pair.a < pair.b || "a must be less than b")
+      )
+    )
+  )
+
+  const submitWith = async <F extends Field.FieldsRecord,>(
+    formBuilder: FormBuilder.FormBuilder<F, never>,
+    validation: "onSubmit" | "onBlur" | "onChange",
+    defaults: Field.EncodedFromFields<F>
+  ) => {
+    const atoms = FormAtoms.make({
+      runtime: Atom.runtime(Layer.empty),
+      formBuilder,
+      mode: { validation },
+      onSubmit: () => {}
+    })
+    const registry = AtomRegistry.make()
+    registry.mount(atoms.mountAtom)
+    registry.mount(atoms.fieldErrorsAtom)
+    registry.set(atoms.initializeAtom, defaults)
+    registry.set(atoms.submitAtom, undefined)
+    await settle(registry, atoms.submitAtom)
+    return { atoms, registry, fieldErrors: () => Object.fromEntries(registry.get(atoms.fieldErrorsAtom)) }
+  }
+
+  it.each(["onSubmit", "onBlur", "onChange"] as const)(
+    "stops showing once a primitive item is fixed (%s)",
+    async (validation) => {
+      const form = await submitWith(tagsBuilder, validation, { tags: ["t", ""] })
+      expect(form.fieldErrors()).toEqual({ tags: "Tag is required" })
+
+      form.registry.set(form.atoms.getFieldAtoms(form.atoms.fieldRefs.tags).setValue, ["t", "x"])
+
+      await vi.waitFor(() => expect(form.fieldErrors()).toEqual({}))
+    }
+  )
+
+  it.each(["onSubmit", "onBlur", "onChange"] as const)(
+    "follows the live check of an item-level refinement (%s)",
+    async (validation) => {
+      const form = await submitWith(pairsBuilder, validation, { pairs: [{ a: 3, b: 2 }] })
+      expect(form.fieldErrors()).toEqual({ pairs: "a must be less than b" })
+
+      const setPairs = form.atoms.getFieldAtoms(form.atoms.fieldRefs.pairs).setValue
+      form.registry.set(setPairs, [{ a: 3, b: 9 }])
+      await vi.waitFor(() => expect(form.fieldErrors()).toEqual({}))
+
+      form.registry.set(setPairs, [{ a: 3, b: 1 }])
+      await vi.waitFor(() => expect(form.fieldErrors()).toEqual({ pairs: "a must be less than b" }))
+    }
+  )
+})

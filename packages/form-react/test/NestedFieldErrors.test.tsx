@@ -179,4 +179,107 @@ describe("errors below a field key", () => {
 
     await waitFor(() => expect(screen.getByTestId("range-error")).toHaveTextContent("-"))
   })
+
+  it.each(["onSubmit", "onChange"] as const)(
+    "updates an item-level refinement error on the array field as the user edits an item (%s)",
+    async (validation) => {
+      const user = userEvent.setup()
+      const NumberInput: FormReact.FieldComponent<number> = ({ field }) => (
+        <input
+          aria-label={field.path}
+          value={String(field.value)}
+          onChange={(e) => field.onChange(Number(e.target.value))}
+        />
+      )
+      const form = FormReact.make(
+        FormBuilder.empty.addField(
+          Field.makeArrayField(
+            "pairs",
+            Schema.Struct({ a: Schema.Number, b: Schema.Number }).check(
+              Schema.makeFilter((pair) => pair.a < pair.b || "a must be less than b")
+            )
+          )
+        ),
+        { fields: { pairs: { a: NumberInput, b: NumberInput } }, mode: { validation }, onSubmit: () => {} }
+      )
+      const View = () => {
+        const submit = useAtomSet(form.submit)
+        const fieldErrors = useAtomValue(form.fieldErrors)
+        return (
+          <>
+            <form.pairs>
+              {({ items }) =>
+                items.map((_, index) => (
+                  <form.pairs.Item key={index} index={index}>
+                    <form.pairs.a />
+                    <form.pairs.b />
+                  </form.pairs.Item>
+                ))}
+            </form.pairs>
+            <button onClick={() => submit()} data-testid="submit">submit</button>
+            <pre data-testid="field-errors">{JSON.stringify([...fieldErrors])}</pre>
+          </>
+        )
+      }
+      render(
+        <RegistryContext.Provider value={AtomRegistry.make()}>
+          <form.Initialize defaultValues={{ pairs: [{ a: 3, b: 2 }] }}>
+            <View />
+          </form.Initialize>
+        </RegistryContext.Provider>
+      )
+      const fieldErrors = () => JSON.parse(screen.getByTestId("field-errors").textContent!)
+
+      await user.click(screen.getByTestId("submit"))
+      await waitFor(() => expect(fieldErrors()).toEqual([["pairs", "a must be less than b"]]))
+
+      await user.clear(screen.getByLabelText("pairs[0].b"))
+      await user.type(screen.getByLabelText("pairs[0].b"), "9")
+      await waitFor(() => expect(fieldErrors()).toEqual([]))
+
+      await user.clear(screen.getByLabelText("pairs[0].b"))
+      await user.type(screen.getByLabelText("pairs[0].b"), "1")
+      await waitFor(() => expect(fieldErrors()).toEqual([["pairs", "a must be less than b"]]))
+    }
+  )
+
+  it("clears a primitive item's error on the array field once the bad item is removed", async () => {
+    const user = userEvent.setup()
+    const form = FormReact.make(
+      FormBuilder.empty.addField(
+        Field.makeArrayField("tags", Schema.String.check(Schema.isNonEmpty({ message: "Tag is required" })))
+      ),
+      { fields: { tags: {} }, onSubmit: () => {} }
+    )
+    const View = () => {
+      const submit = useAtomSet(form.submit)
+      const fieldErrors = useAtomValue(form.fieldErrors)
+      return (
+        <>
+          <form.tags>
+            {({ items, remove }) =>
+              items.map((tag, index) => (
+                <button key={index} onClick={() => remove(index)}>{`remove ${index}: ${tag}`}</button>
+              ))}
+          </form.tags>
+          <button onClick={() => submit()} data-testid="submit">submit</button>
+          <pre data-testid="field-errors">{JSON.stringify([...fieldErrors])}</pre>
+        </>
+      )
+    }
+    render(
+      <RegistryContext.Provider value={AtomRegistry.make()}>
+        <form.Initialize defaultValues={{ tags: ["t", ""] }}>
+          <View />
+        </form.Initialize>
+      </RegistryContext.Provider>
+    )
+    const fieldErrors = () => JSON.parse(screen.getByTestId("field-errors").textContent!)
+
+    await user.click(screen.getByTestId("submit"))
+    await waitFor(() => expect(fieldErrors()).toEqual([["tags", "Tag is required"]]))
+
+    await user.click(screen.getByText("remove 1:"))
+    await waitFor(() => expect(fieldErrors()).toEqual([]))
+  })
 })
