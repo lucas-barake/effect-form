@@ -1,4 +1,5 @@
 import * as Layer from "effect/Layer"
+import * as Option from "effect/Option"
 import * as AsyncResult from "effect/reactivity/AsyncResult"
 import * as Atom from "effect/reactivity/Atom"
 import * as AtomRegistry from "effect/reactivity/AtomRegistry"
@@ -128,5 +129,49 @@ describe("errors below a field key", () => {
     form.registry.set(form.atoms.submitAtom, undefined)
     await settle(form.registry, form.atoms.submitAtom)
     expect(form.fieldErrors()).toEqual({ coordinates: "Latitude must be below 90" })
+  })
+})
+
+describe("which field owns an error", () => {
+  const submitInvalid = async (formBuilder: FormBuilder.FormBuilder<Fields, never>, defaults = invalid) => {
+    const form = makeForm(formBuilder, defaults)
+    form.registry.mount(form.atoms.rootErrorAtom)
+    form.registry.set(form.atoms.submitAtom, undefined)
+    await settle(form.registry, form.atoms.submitAtom)
+    return form
+  }
+
+  it("shows a struct field's nested error through getFieldAtoms", async () => {
+    const form = await submitInvalid(builder)
+    const error = form.atoms.getFieldAtoms(form.atoms.fieldRefs.coordinates).error
+    form.registry.mount(error)
+    expect(form.registry.get(error)).toEqual(Option.some("Expected a value greater than 0"))
+  })
+
+  it("never shows an item field's error on the array field", async () => {
+    const form = await submitInvalid(builder, { ...valid, items: [{ name: "", address: { city: "Lima" } }] })
+    const error = form.atoms.getFieldAtoms(form.atoms.fieldRefs.items).error
+    form.registry.mount(error)
+    expect(form.registry.get(error)).toEqual(Option.none())
+    expect(form.fieldErrors()).toEqual({ "items[0].name": "Name is required" })
+  })
+
+  it("prefers a refinement error over a field error owned by the same field", async () => {
+    const form = await submitInvalid(builder)
+    form.registry.set(
+      form.atoms.errorsAtom,
+      new Map([
+        ["coordinates.lat", { message: "Expected a value greater than 0", source: "field" as const }],
+        ["coordinates.lng", { message: "Coordinates are outside the delivery area", source: "refinement" as const }]
+      ])
+    )
+    expect(form.fieldErrors()).toEqual({ coordinates: "Coordinates are outside the delivery area" })
+  })
+
+  it("shows a refinement aimed at an unknown key as the form-level error", async () => {
+    const refined = builder.refine(() => ({ path: ["nope"], issue: "Something is wrong" }))
+    const form = await submitInvalid(refined, valid)
+    expect(form.registry.get(form.atoms.rootErrorAtom)).toEqual(Option.some("Something is wrong"))
+    expect(form.fieldErrors()).toEqual({})
   })
 })
