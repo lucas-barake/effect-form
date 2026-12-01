@@ -55,6 +55,21 @@ export interface FormAtomsConfig<TFields extends Field.FieldsRecord, R, A, E, Su
   readonly submitErrors?: (error: E) => ReadonlyArray<SubmitError<TFields>>
 }
 
+/**
+ * Rejects submit arguments that a function can be passed as. `useAtomSet` and
+ * `useAtom` call a function argument as an updater instead of passing it to
+ * `submit`, so `onSubmit` would never receive it. Wrap it in an object, such as
+ * `{ handleSave }`, or `{ value: T }` for a generic argument.
+ */
+export type SubmitArgsGuard<SubmitArgs,> = 0 extends 1 & SubmitArgs ? unknown
+  : [(...args: Array<any>) => any] extends [SubmitArgs] ? {
+      readonly onSubmit: {
+        readonly "onSubmit's first parameter must not accept a function: useAtomSet and useAtom call a function argument as an updater instead of submitting it. Wrap it in an object such as { handleSave }.":
+          never
+      }
+    }
+  : unknown
+
 export interface SubmitError<TFields extends Field.FieldsRecord,> {
   readonly path: Field.FieldPath<TFields>
   readonly message: string
@@ -211,7 +226,7 @@ const getStateOrThrow = <TFields extends Field.FieldsRecord,>(
 }
 
 export const make = <TFields extends Field.FieldsRecord, R, A, E = never, SubmitArgs = void,>(
-  config: FormAtomsConfig<TFields, R, A, E, SubmitArgs>
+  config: FormAtomsConfig<TFields, R, A, E, SubmitArgs> & SubmitArgsGuard<SubmitArgs>
 ): FormAtoms<TFields, R, A, E, SubmitArgs> => {
   const { formBuilder, runtime } = config
   const { fields } = formBuilder

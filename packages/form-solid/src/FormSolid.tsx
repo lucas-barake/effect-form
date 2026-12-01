@@ -368,7 +368,7 @@ export const make: {
         }
       ) => A | PromiseLike<A> | Effect.Effect<A, E, R>
       readonly submitErrors?: (error: E) => ReadonlyArray<FormAtoms.SubmitError<TFields>>
-    }
+    } & FormAtoms.SubmitArgsGuard<SubmitArgs>
   ): BuiltForm<TFields, R, A, E, SubmitArgs, CM>
 
   <
@@ -395,7 +395,7 @@ export const make: {
         }
       ) => A | PromiseLike<A> | Effect.Effect<A, E, R>
       readonly submitErrors?: (error: E) => ReadonlyArray<FormAtoms.SubmitError<TFields>>
-    }
+    } & FormAtoms.SubmitArgsGuard<SubmitArgs>
   ): BuiltForm<TFields, R, A, E, SubmitArgs, CM>
 } = (self: any, options: any): any => {
   const { fields: components, mode, onSubmit, reactivityKeys, runtime: providedRuntime, submitErrors } = options
