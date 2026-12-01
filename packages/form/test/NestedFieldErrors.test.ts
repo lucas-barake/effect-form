@@ -1,0 +1,132 @@
+import * as Layer from "effect/Layer"
+import * as AsyncResult from "effect/reactivity/AsyncResult"
+import * as Atom from "effect/reactivity/Atom"
+import * as AtomRegistry from "effect/reactivity/AtomRegistry"
+import * as Schema from "effect/Schema"
+import { describe, expect, it, vi } from "vitest"
+import * as Field from "../src/Field.js"
+import * as FormAtoms from "../src/FormAtoms.js"
+import * as FormBuilder from "../src/FormBuilder.js"
+
+class Point extends Schema.Class<Point>("Point")({
+  x: Schema.Finite.check(Schema.isGreaterThan(0, { message: "x must be positive" }))
+}) {}
+
+const nonEmpty = (message: string) => Schema.String.check(Schema.isNonEmpty({ message }))
+
+const builder = FormBuilder.empty
+  .addField("coordinates", Schema.Struct({ lat: Schema.Finite.check(Schema.isGreaterThan(0)) }))
+  .addField("profile", Schema.Struct({ name: Schema.Struct({ first: nonEmpty("First name is required") }) }))
+  .addField("labels", Schema.Array(nonEmpty("Label is required")))
+  .addField("point", Point)
+  .addField(
+    "range",
+    Schema.Struct({ min: Schema.Number, max: Schema.Number }).check(
+      Schema.makeFilter((r) => r.min <= r.max || "min must not exceed max")
+    )
+  )
+  .addField(
+    Field.makeArrayField(
+      "items",
+      Schema.Struct({
+        name: nonEmpty("Name is required"),
+        address: Schema.Struct({ city: nonEmpty("City is required") })
+      })
+    )
+  )
+  .addField(Field.makeArrayField("tags", nonEmpty("Tag is required")))
+
+type Fields = typeof builder extends FormBuilder.FormBuilder<infer F, any> ? F : never
+
+const valid: Field.EncodedFromFields<Fields> = {
+  coordinates: { lat: 1 },
+  profile: { name: { first: "Ada" } },
+  labels: ["a"],
+  point: { x: 1 },
+  range: { min: 1, max: 2 },
+  items: [{ name: "Pen", address: { city: "Lima" } }],
+  tags: ["t"]
+}
+
+const invalid: Field.EncodedFromFields<Fields> = {
+  coordinates: { lat: -1 },
+  profile: { name: { first: "" } },
+  labels: ["a", ""],
+  point: { x: -1 },
+  range: { min: 3, max: 2 },
+  items: [{ name: "Pen", address: { city: "Lima" } }, { name: "", address: { city: "" } }],
+  tags: ["t", ""]
+}
+
+const settle = (registry: AtomRegistry.AtomRegistry, atom: Atom.Atom<AsyncResult.AsyncResult<any, any>>) =>
+  vi.waitFor(() => {
+    const result = registry.get(atom)
+    if (AsyncResult.isInitial(result) || result.waiting) throw new Error("still running")
+    return result
+  })
+
+const makeForm = (formBuilder: FormBuilder.FormBuilder<Fields, never>, defaults: Field.EncodedFromFields<Fields>) => {
+  const atoms = FormAtoms.make({ runtime: Atom.runtime(Layer.empty), formBuilder, onSubmit: () => {} })
+  const registry = AtomRegistry.make()
+  registry.mount(atoms.mountAtom)
+  registry.mount(atoms.fieldErrorsAtom)
+  registry.set(atoms.initializeAtom, defaults)
+  const fieldErrors = () => Object.fromEntries(registry.get(atoms.fieldErrorsAtom))
+  return { atoms, registry, fieldErrors }
+}
+
+const expectedErrors = {
+  coordinates: "Expected a value greater than 0",
+  profile: "First name is required",
+  labels: "Label is required",
+  point: "x must be positive",
+  range: "min must not exceed max",
+  "items[1].name": "Name is required",
+  "items[1].address": "City is required",
+  tags: "Tag is required"
+}
+
+describe("errors below a field key", () => {
+  it("are shown on the nearest field after submit", async () => {
+    const form = makeForm(builder, invalid)
+    form.registry.set(form.atoms.submitAtom, undefined)
+    await settle(form.registry, form.atoms.submitAtom)
+    expect(form.fieldErrors()).toEqual(expectedErrors)
+  })
+
+  it("are shown on the nearest field after validate", async () => {
+    const form = makeForm(builder, invalid)
+    form.registry.set(form.atoms.validateAtom, undefined)
+    await settle(form.registry, form.atoms.validateAtom)
+    expect(form.fieldErrors()).toEqual(expectedErrors)
+  })
+
+  it("routes an item-level refinement to the array field", async () => {
+    const itemBuilder = FormBuilder.empty.addField(
+      Field.makeArrayField(
+        "items",
+        Schema.Struct({ a: Schema.Number, b: Schema.Number }).check(
+          Schema.makeFilter((item) => item.a < item.b || "a must be less than b")
+        )
+      )
+    )
+    const atoms = FormAtoms.make({ runtime: Atom.runtime(Layer.empty), formBuilder: itemBuilder, onSubmit: () => {} })
+    const registry = AtomRegistry.make()
+    registry.mount(atoms.mountAtom)
+    registry.mount(atoms.fieldErrorsAtom)
+    registry.set(atoms.initializeAtom, { items: [{ a: 1, b: 2 }, { a: 3, b: 2 }] })
+    registry.set(atoms.submitAtom, undefined)
+    await settle(registry, atoms.submitAtom)
+    expect(Object.fromEntries(registry.get(atoms.fieldErrorsAtom))).toEqual({ items: "a must be less than b" })
+  })
+
+  it("routes a form-level refinement aimed below a field to that field", async () => {
+    const refined = builder.refine((values) =>
+      values.coordinates.lat < 90 || { path: ["coordinates", "lat"], issue: "Latitude must be below 90" }
+    )
+    const form = makeForm(refined, { ...valid, coordinates: { lat: 95 } })
+    form.registry.set(form.atoms.submitAtom, undefined)
+    await settle(form.registry, form.atoms.submitAtom)
+    expect(form.fieldErrors()).toEqual({ coordinates: "Latitude must be below 90" })
+  })
+})
