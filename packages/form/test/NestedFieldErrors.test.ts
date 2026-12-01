@@ -221,4 +221,33 @@ describe("an error owned by an array field after its value changes", () => {
       await vi.waitFor(() => expect(form.fieldErrors()).toEqual({ pairs: "a must be less than b" }))
     }
   )
+
+  it.each(["onSubmit", "onBlur", "onChange"] as const)(
+    "keeps an item refinement error while an earlier item has a property error (%s)",
+    async (validation) => {
+      const mixedBuilder = FormBuilder.empty.addField(
+        Field.makeArrayField(
+          "pairs",
+          Schema.Struct({
+            name: Schema.String.check(Schema.isMaxLength(3, { message: "Name too long" })),
+            a: Schema.Number,
+            b: Schema.Number
+          }).check(Schema.makeFilter((pair) => pair.a < pair.b || "a must be less than b"))
+        )
+      )
+      const form = await submitWith(mixedBuilder, validation, {
+        pairs: [{ name: "long1", a: 1, b: 2 }, { name: "ok", a: 3, b: 2 }]
+      })
+      const expected = { "pairs[0].name": "Name too long", pairs: "a must be less than b" }
+      await vi.waitFor(() => expect(form.fieldErrors()).toEqual(expected))
+
+      form.registry.set(form.atoms.getFieldAtoms(form.atoms.fieldRefs.pairs).setValue, [
+        { name: "long2", a: 1, b: 2 },
+        { name: "ok", a: 3, b: 2 }
+      ])
+      await new Promise((resolve) => setTimeout(resolve, 20))
+
+      expect(form.fieldErrors()).toEqual(expected)
+    }
+  )
 })

@@ -407,7 +407,11 @@ export const make = <TFields extends Field.FieldsRecord, R, A, E = never, Submit
       runtime
         .fn<unknown>()((value: unknown) =>
           pipe(
-            Schema.decodeUnknownEffect(schema)(value) as Effect.Effect<unknown, Schema.SchemaError, R>,
+            Schema.decodeUnknownEffect(schema)(value, { errors: "all" }) as Effect.Effect<
+              unknown,
+              Schema.SchemaError,
+              R
+            >,
             Effect.asVoid
           )
         )
