@@ -497,13 +497,12 @@ export const make = <TFields extends Field.FieldsRecord, R, A, E = never, Submit
         AsyncResult.error(validationResult),
         (error) => Validation.extractFirstError(error, (path) => ownerOf(appendPath(fieldPath, path)) === fieldPath)
       )
-      const isLiveValueValid = AsyncResult.isSuccess(validationResult) ||
-        (AsyncResult.isFailure(validationResult) && Option.isNone(livePerFieldError))
+      const hasLiveCheckStarted = !AsyncResult.isInitial(validationResult) || validationResult.waiting
 
       // Read before branching, or an unread submit store gets swept.
       const submitError = get(submitErrorsAtom).get(fieldPath)
-      const isStoredErrorShown = Option.isSome(storedError) && !(storedError.value.source === "field" &&
-        (isLiveValueValid || AsyncResult.isWaiting(validationResult)))
+      const isStoredErrorShown = Option.isSome(storedError) &&
+        !(storedError.value.source === "field" && hasLiveCheckStarted)
 
       let validationError: Option.Option<string> = Option.none()
       if (Option.isSome(livePerFieldError)) {
