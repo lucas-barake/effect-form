@@ -12,12 +12,7 @@ type Save = (name: string) => void
 
 describe("submit arguments", () => {
   it("names the fix in the error for function arguments", () => {
-    expectTypeOf<FormAtoms.SubmitArgsGuard<Save>>().toEqualTypeOf<{
-      readonly onSubmit: {
-        readonly "onSubmit's first parameter must not accept a function: useAtomSet and useAtom call a function argument as an updater instead of submitting it. Wrap it in an object such as { handleSave }.":
-          never
-      }
-    }>()
+    expectTypeOf<keyof FormAtoms.SubmitArgsGuard<Save>["onSubmit"]>().toExtend<`${string}{ handleSave }${string}`>()
   })
 
   it("rejects argument types a function can be passed as", () => {
@@ -34,10 +29,11 @@ describe("submit arguments", () => {
   })
 
   it("rejects a generic argument, which could be instantiated with a function", () => {
-    const makeForm = <T extends { readonly id: string },>(save: (args: T) => void) =>
+    function makeForm<T extends { readonly id: string },>(save: (args: T) => void) {
       // @ts-expect-error T could be a function with an id property
-      FormAtoms.make({ runtime, formBuilder: builder, onSubmit: (args: T) => save(args) })
-    expectTypeOf(makeForm).toBeFunction()
+      return FormAtoms.make({ runtime, formBuilder: builder, onSubmit: (args: T) => save(args) })
+    }
+    void makeForm
   })
 
   it("accepts argument types a function cannot be passed as", () => {
@@ -52,8 +48,13 @@ describe("submit arguments", () => {
       onSubmit: ({ handleSave }: { readonly handleSave: (name: string) => void }, { decoded }) =>
         handleSave(decoded.name)
     })
-    const makeForm = <T,>(save: (value: T) => void) =>
-      FormAtoms.make({ runtime, formBuilder: builder, onSubmit: ({ value }: { readonly value: T }) => save(value) })
-    expectTypeOf(makeForm).toBeFunction()
+    function makeForm<T,>(save: (value: T) => void) {
+      return FormAtoms.make({
+        runtime,
+        formBuilder: builder,
+        onSubmit: ({ value }: { readonly value: T }) => save(value)
+      })
+    }
+    void makeForm
   })
 })

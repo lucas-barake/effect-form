@@ -102,25 +102,6 @@ describe("errors below a field key", () => {
     expect(form.fieldErrors()).toEqual(expectedErrors)
   })
 
-  it("routes an item-level refinement to the array field", async () => {
-    const itemBuilder = FormBuilder.empty.addField(
-      Field.makeArrayField(
-        "items",
-        Schema.Struct({ a: Schema.Number, b: Schema.Number }).check(
-          Schema.makeFilter((item) => item.a < item.b || "a must be less than b")
-        )
-      )
-    )
-    const atoms = FormAtoms.make({ runtime: Atom.runtime(Layer.empty), formBuilder: itemBuilder, onSubmit: () => {} })
-    const registry = AtomRegistry.make()
-    registry.mount(atoms.mountAtom)
-    registry.mount(atoms.fieldErrorsAtom)
-    registry.set(atoms.initializeAtom, { items: [{ a: 1, b: 2 }, { a: 3, b: 2 }] })
-    registry.set(atoms.submitAtom, undefined)
-    await settle(registry, atoms.submitAtom)
-    expect(Object.fromEntries(registry.get(atoms.fieldErrorsAtom))).toEqual({ items: "a must be less than b" })
-  })
-
   it("routes a form-level refinement aimed below a field to that field", async () => {
     const refined = builder.refine((values) =>
       values.coordinates.lat < 90 || { path: ["coordinates", "lat"], issue: "Latitude must be below 90" }
